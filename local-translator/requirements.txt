@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+transformers<5.0.0
+torch==2.2.2
+sentencepiece==0.2.0
+protobuf
+numpy<2
+edge-tts
+ctranslate2==4.9.0

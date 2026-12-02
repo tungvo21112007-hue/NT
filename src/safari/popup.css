@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #252e28;
+  background: #f4f5ef;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { min-width: 280px; margin: 0; background: #f4f5ef; }
+button { font: inherit; }
+
+.launch-shell { width: min(100vw, 380px); padding: 18px; }
+.launch-brand { display: flex; align-items: center; gap: 11px; }
+.launch-mark {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px 12px 12px 4px;
+  background: #375b4a;
+  color: #fffefa;
+  font: 600 21px Georgia, serif;
+}
+.launch-brand h1 { margin: 0; font: 600 18px Georgia, serif; }
+.launch-brand p { margin: 4px 0 0; color: #65746b; font-size: 12px; }
+.launch-content { margin-top: 22px; }
+.launch-label { margin: 0 0 5px; color: #65746b; font-size: 10px; font-weight: 700; letter-spacing: .07em; }
+.launch-site { overflow: hidden; margin: 0; color: #252e28; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.launch-button { width: 100%; min-height: 44px; margin-top: 15px; border: 0; border-radius: 9px; background: #375b4a; color: #fffefa; font-size: 14px; font-weight: 650; cursor: pointer; }
+.launch-button:focus-visible { outline: 2px solid #8ba791; outline-offset: 3px; }
+.launch-button:disabled { cursor: wait; opacity: .7; }
+.launch-note, .launch-error { margin: 0; color: #65746b; font-size: 13px; line-height: 1.5; }
+.launch-error { margin-top: 12px; color: #a33c34; }
+
+@media (prefers-color-scheme: dark) {
+  :root { color: #d9d3c7; background: #171614; }
+  body { background: #171614; }
+  .launch-brand p, .launch-label, .launch-note { color: #a49d91; }
+  .launch-mark, .launch-button { background: #d49b54; color: #171614; }
+  .launch-site { color: #d9d3c7; }
+  .launch-error { color: #ef9389; }
+}

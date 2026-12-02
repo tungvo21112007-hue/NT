@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <!-- Background Gradient: Deep Obsidian Elegance -->
+    <radialGradient id="bgGlow" cx="50%" cy="30%" r="75%">
+      <stop offset="0%" stop-color="#24221E"/>
+      <stop offset="60%" stop-color="#171614"/>
+      <stop offset="100%" stop-color="#0E0D0C"/>
+    </radialGradient>
+
+    <!-- Champagne Gold Gradients: Luxury Metallic Sheen -->
+    <linearGradient id="goldStem" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF0D0"/>
+      <stop offset="25%" stop-color="#F3D59B"/>
+      <stop offset="65%" stop-color="#D49B54"/>
+      <stop offset="100%" stop-color="#9E6B2B"/>
+    </linearGradient>
+
+    <linearGradient id="goldDiagonal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE8BD"/>
+      <stop offset="35%" stop-color="#D49B54"/>
+      <stop offset="70%" stop-color="#B87B32"/>
+      <stop offset="100%" stop-color="#7D5018"/>
+    </linearGradient>
+
+    <linearGradient id="goldLight" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFF4D9"/>
+      <stop offset="50%" stop-color="#F3D59B"/>
+      <stop offset="100%" stop-color="#D49B54"/>
+    </linearGradient>
+
+    <linearGradient id="goldDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E2B774"/>
+      <stop offset="50%" stop-color="#B87B32"/>
+      <stop offset="100%" stop-color="#6B410D"/>
+    </linearGradient>
+
+    <linearGradient id="borderGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#544B3D"/>
+      <stop offset="40%" stop-color="#2E2B26"/>
+      <stop offset="100%" stop-color="#1D1B18"/>
+    </linearGradient>
+
+    <linearGradient id="goldWave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D49B54" stop-opacity="0.95"/>
+      <stop offset="60%" stop-color="#F3D59B" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#FFF0D0" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <filter id="subtleShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    
+    <filter id="goldGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#D49B54" flood-opacity="0.25"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Base Frame -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGlow)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="none" stroke="url(#borderGradient)" stroke-width="4"/>
+
+  <!-- Subtle Inner Acoustic Arch Resonance (Background Watermark) -->
+  <g opacity="0.08" stroke="#F3D59B" fill="none" stroke-width="2">
+    <circle cx="256" cy="256" r="180"/>
+    <circle cx="256" cy="256" r="210"/>
+  </g>
+
+  <!-- Central Emblem: Monogram 'N' with Book Wings & Resonant Waves -->
+  <g filter="url(#subtleShadow)">
+    
+    <!-- Left Wing / Spine Pillar (Left stem of N / Spine of open book) -->
+    <path d="M 124 136
+             C 124 127.16 131.16 120 140 120
+             L 168 120
+             C 176.84 120 184 127.16 184 136
+             L 184 376
+             C 184 384.84 176.84 392 168 392
+             L 140 392
+             C 131.16 392 124 384.84 124 376
+             Z"
+          fill="url(#goldStem)"/>
+
+    <!-- Left Book Foil / Acoustic Wave Accent (Subtle inner curvature) -->
+    <path d="M 140 136
+             L 168 136
+             C 168 200 152 260 140 280
+             Z"
+          fill="#FFF4D9" opacity="0.25"/>
+
+    <!-- Diagonal Transition Bar (The cross of N / The turn of the page) -->
+    <!-- Elegantly beveled with dramatic golden luster -->
+    <path d="M 166 142
+             L 214 122
+             L 346 360
+             L 298 384
+             Z"
+          fill="url(#goldDiagonal)"/>
+
+    <!-- Dynamic Diagonal Highlight Crease -->
+    <path d="M 166 142
+             L 346 360"
+          stroke="#FFF8E7" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+
+    <!-- Right Pillar (Right stem of N / Right book block) -->
+    <path d="M 328 136
+             C 328 127.16 335.16 120 344 120
+             L 372 120
+             C 380.84 120 388 127.16 388 136
+             L 388 376
+             C 388 384.84 380.84 392 372 392
+             L 344 392
+             C 335.16 392 328 384.84 328 376
+             Z"
+          fill="url(#goldStem)"/>
+
+    <!-- Right Soundwave Harmonics (Harmonic sound broadcast escaping the book) -->
+    <!-- Wave Bar 1 (Near) -->
+    <path d="M 406 184
+             C 418 204 424 230 424 256
+             C 424 282 418 308 406 328"
+          fill="none" stroke="url(#goldWave)" stroke-width="12" stroke-linecap="round"/>
+
+    <!-- Wave Bar 2 (Far) -->
+    <path d="M 436 210
+             C 445 224 450 240 450 256
+             C 450 272 445 288 436 302"
+          fill="none" stroke="url(#goldWave)" stroke-width="10" stroke-linecap="round" opacity="0.75"/>
+
+    <!-- Voice Pulse Spark (Top Right Star of Enlightenment / Spoken Word) -->
+    <circle cx="358" cy="120" r="4.5" fill="#FFFBE8" filter="url(#goldGlow)"/>
+
+    <!-- Open Book Lower Ribbon Contour (Anchor of the monograph) -->
+    <path d="M 124 376
+             C 180 366 220 382 256 398
+             C 292 382 332 366 388 376"
+          fill="none" stroke="url(#goldDark)" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+  </g>
+</svg>
