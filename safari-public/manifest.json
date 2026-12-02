@@ -3,7 +3,7 @@
   "name": "NovelVoice",
   "version": "0.1.0",
   "description": "Đọc truyện và nghe bản dịch tiếng Việt.",
-  "permissions": ["activeTab", "storage", "tabs"],
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"

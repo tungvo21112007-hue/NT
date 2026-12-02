@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { chapterStorage, getBook, glossaryStorage, upsertBookProgress } from '../../core/storage';
 import { createBookKey } from '../../core/bookKey';
-import { splitIntoSentences, translateChapter } from '../../core/translator';
+import { hasCjk, hasVietnameseDiacritics, isVietnameseText, splitIntoSentences, translateChapter } from '../../core/translator';
 import { NeuralTTSPlayer } from '../../core/tts/neuralTts';
 import { getPrefetchedChapter, prefetchNextChapter, type PrefetchedChapter } from '../../core/chapterPrefetcher';
 import { applyGlossary, getGlossaryEntries } from '../../core/glossary';
 import { prepareForTts } from '../../core/textProcessor';
+import { localNovelVoiceServerOrigin } from '../../core/localServer';
 import { getReaderTab, rememberReaderTab } from '../../platform/readerTab';
 import type { AppSettings, ExtensionMessage, ExtractedChapter, SavedBook, SentenceItem, TranslatedChapter } from '../../core/types';
 
@@ -57,9 +58,10 @@ export function useAudioQueue(
   }).current;
   r.options = { settings, autoNext, skipAuthorNote };
   useEffect(() => {
-    r.neural.setBaseUrl(settings.ttsBaseUrl); r.neural.setPlaybackRate(settings.speechRate || 1.0);
+    r.neural.setBaseUrl(localNovelVoiceServerOrigin(settings.ttsBaseUrl || settings.baseUrl));
+    r.neural.setPlaybackRate(settings.speechRate || 1.0);
     r.neural.setVoice(settings.ttsVoice || DEFAULT_VOICE);
-  }, [r, settings.speechRate, settings.ttsBaseUrl, settings.ttsVoice]);
+  }, [r, settings.baseUrl, settings.speechRate, settings.ttsBaseUrl, settings.ttsVoice]);
 
   const setIndex = (i: number) => { r.currentIndex = i; setCurrentIndex(i); };
   const sentenceText = (i: number) => r.sentences[i]?.translated?.trim() || '';
@@ -78,6 +80,15 @@ export function useAudioQueue(
     };
     if (immediate) save(); else r.progressTimer = window.setTimeout(save, 2500);
   }, [r]);
+  useEffect(() => {
+    r.neural.setOnExternalPause(() => {
+      if (r.paused) return;
+      r.paused = true;
+      persistProgress(r.currentIndex, true);
+      setStatus('paused');
+    });
+    return () => r.neural.setOnExternalPause(null);
+  }, [persistProgress, r]);
   const cancelActive = useCallback(() => {
     persistProgress(r.currentIndex, true);
     r.playSessionId++; r.processId++; r.prefetchedUrl = null;
@@ -97,7 +108,7 @@ export function useAudioQueue(
   const pumpPrefetch = useCallback(() => {
     const signal = r.chapterAbort?.signal;
     if (signal?.aborted || r.paused) return;
-    const maxConc = 4;
+    const maxConc = 2;
     while (r.activePrefetchCount < maxConc && r.prefetchQueue.length > 0) {
       const nextIdx = r.prefetchQueue.shift();
       if (nextIdx === undefined) break;
@@ -118,7 +129,7 @@ export function useAudioQueue(
     if (nextCached) r.neural.preloadUrl(nextCached);
     const voice = r.options.settings.ttsVoice;
     let buffered = 0, available = 0, aheadCount = 0;
-    for (let ahead = 1; ahead <= 15; ahead++) {
+    for (let ahead = 1; ahead <= 8; ahead++) {
       const idx = fromIndex + ahead;
       if (idx >= r.sentences.length) break;
       aheadCount++;
@@ -126,11 +137,11 @@ export function useAudioQueue(
       buffered += dur;
       if (r.neural.hasCached(idx)) available += dur;
       else if (!r.prefetchQueue.includes(idx)) r.prefetchQueue.push(idx);
-      if (buffered >= 25 && ahead >= 3) break;
+      if (buffered >= 15 && ahead >= 3) break;
     }
     if (aheadCount >= 2 && available < 5.0) console.warn(`[AudioQueue] Buffer underrun warning: only ${available.toFixed(1)}s ahead cached (< 5s).`);
     const batchTexts: string[] = [];
-    for (let idx = fromIndex + 1; idx < Math.min(r.sentences.length, fromIndex + 30); idx++) {
+    for (let idx = fromIndex + 1; idx < Math.min(r.sentences.length, fromIndex + 10); idx++) {
       const clean = sentenceText(idx) && prepareForTts(sentenceText(idx), voice);
       if (clean) batchTexts.push(clean);
     }
@@ -185,9 +196,14 @@ export function useAudioQueue(
             }
             if (played) r.consecutiveTtsErrors = 0;
             else if (!r.paused && !stale()) {
+              if (/not\s*allowed|NotAllowedError/iu.test(lastPlayError)) {
+                setError('Trình duyệt chặn tự phát âm thanh. Hãy bấm ▶ để phát tiếp.');
+                haltPaused(false); return;
+              }
               r.consecutiveTtsErrors++;
               if (r.consecutiveTtsErrors >= 3) {
-                setError(lastPlayError ? `Lỗi phát âm thanh (${lastPlayError}). Tạm dừng.` : 'Lỗi kết nối TTS liên tiếp 3 câu. Tạm dừng.');
+                const reason = lastPlayError || r.neural.getLastError();
+                setError(reason ? `Lỗi TTS (${reason}). Tạm dừng.` : 'Lỗi kết nối TTS liên tiếp 3 câu. Tạm dừng.');
                 haltPaused(false); return;
               }
             }
@@ -241,8 +257,21 @@ export function useAudioQueue(
       const cached = await chapterStorage.get(extracted.url);
       if (id !== r.processId) return;
       if (cached) {
-        const processed = cached.sentences.map((s) => ({ ...s, translated: applyGlossary(s.translated, bookGlossary) }));
+        let healed = false;
+        const processed = cached.sentences.map((s) => {
+          let base = s.translated;
+          if (isVietnameseText(s.original) && s.translated !== s.original) {
+            healed = true; base = s.original;
+          } else if (hasVietnameseDiacritics(s.original) && hasCjk(s.original)) {
+            const tail = s.original.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]+/gu, '').trim();
+            if (tail.length >= 6 && !s.translated.includes(tail.slice(0, Math.min(12, tail.length)))) {
+              healed = true; base = s.original;
+            }
+          }
+          return { ...s, translated: applyGlossary(base, bookGlossary) };
+        });
         const processedChap = { ...cached, sentences: processed };
+        if (healed) void chapterStorage.put(processedChap).catch(() => undefined);
         r.sentences = processed; r.translationComplete = true; r.chapter = processedChap;
         setChapter(processedChap); setProgress({ done: 0, total: 0 });
         await playSequential(resumeIndex, processedChap); return;
@@ -309,6 +338,9 @@ export function useAudioQueue(
       const response = await chrome.runtime.sendMessage<ExtensionMessage>({
         type: 'EXTRACT_CHAPTER', tabId, options: { skipAuthorNote: r.options.skipAuthorNote },
       });
+      if (!response || typeof response !== 'object') {
+        throw new Error('Không nhận được phản hồi từ trang truyện. Hãy tải lại tab truyện trên Safari rồi thử lại.');
+      }
       if (response.type === 'EXTRACT_CHAPTER_ERROR') throw new Error(response.error);
       if (response.type !== 'EXTRACT_CHAPTER_RESULT') throw new Error('Không nhận được nội dung chương.');
       const extracted = response.chapter;
@@ -344,11 +376,12 @@ export function useAudioQueue(
   const play = useCallback(async () => {
     r.neural.unlock();
     if (status === 'paused') {
-      r.paused = false; r.neural.resume(); prefetchUpcoming(r.currentIndex); setStatus('playing');
+      r.paused = false; setStatus('playing'); prefetchUpcoming(r.currentIndex);
+      if (r.neural.hasActivePlayback()) { r.neural.resume(); return; }
       if (!r.isPlayingLoopActive && chapter && r.sentences.length) void playSequential(r.currentIndex, chapter);
       return;
     }
-    if (status === 'playing') return;
+    if (status === 'playing' || r.isPlayingLoopActive) return;
     if (chapter && r.sentences.length) await playSequential(r.currentIndex, chapter);
   }, [chapter, playSequential, prefetchUpcoming, r, status]);
 
@@ -367,7 +400,7 @@ export function useAudioQueue(
     r.neural.unlock();
     try {
       const tab = await getReaderTab();
-      if (tab?.id === undefined) throw new Error('Không tìm thấy tab đang mở.');
+      if (tab?.id === undefined) throw new Error('Không tìm thấy tab truyện đang mở. Hãy mở trang truyện rồi bấm NovelVoice từ menu Extensions.');
       r.novelTabId = tab.id; await processTab(tab.id, force);
     } catch (cause) { fail(cause, 'Không thể xử lý tab hiện tại.'); }
   }, [processTab, r]);
@@ -380,10 +413,21 @@ export function useAudioQueue(
   }, [bookKey, chapter, r]);
   const dismissEdgeFallback = useCallback(() => setEdgeFallbackSuggested(false), []);
   const clearServerAudioCache = useCallback(async () => r.neural.clearServerAudioCache(), [r]);
+  const testVoice = useCallback(async (): Promise<string | null> => {
+    r.neural.unlock();
+    try {
+      const url = await r.neural.fetchSentenceAudio(-1, 'Xin chào, đây là giọng đọc Ngọc Huyền.');
+      if (!url) return r.neural.getLastError() || 'Không nhận được audio từ server TTS.';
+      await r.neural.playUrl(url, undefined, r.options.settings.speechRate || 1.0);
+      return null;
+    } catch (err) {
+      return errMsg(err) || 'Không phát được âm thanh thử.';
+    }
+  }, [r]);
 
   return {
     status, isWaitingForTranslation, chapter, bookKey, currentIndex, progress, isTranslating,
-    error, backgroundError, edgeFallbackSuggested, dismissEdgeFallback, clearServerAudioCache,
+    error, backgroundError, edgeFallbackSuggested, dismissEdgeFallback, clearServerAudioCache, testVoice,
     play, pause, stop, seekTo, playCurrentTab, goToNextChapter, forgetBook, reloadGlossary,
   };
 }

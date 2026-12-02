@@ -7,9 +7,10 @@ export interface ApiPreset { id: string; name: string; provider: AppSettings['pr
 
 interface SettingsModalProps {
   settings: AppSettings; activePreset: string | null; presets: ApiPreset[]; settingsReady: boolean;
-  localServerOnline: boolean | null; autoNext: boolean; skipAuthorNote: boolean;
+  localServerOnline: boolean | null; serverError?: string; autoNext: boolean; skipAuthorNote: boolean;
   onSelectPreset: (preset: ApiPreset) => void; onChangeProvider: (provider: AppSettings['provider']) => void;
   onSaveApiKey: (key: string) => void; onSaveSettings: (settings: AppSettings) => void;
+  onApplyLanServer?: (raw: string) => Promise<boolean>; onTestVoice?: () => Promise<string | null>;
   onToggleAutoNext: (value: boolean) => void; onToggleSkipAuthorNote: (value: boolean) => void;
   onCheckLocalServer: () => void;
   onClearAudioCache?: () => Promise<{ cleared_ram_bytes: number; cleared_disk_bytes: number } | null>;
@@ -26,11 +27,31 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 export function SettingsModal({
-  settings, activePreset, presets, settingsReady, localServerOnline, autoNext, skipAuthorNote,
-  onSelectPreset, onChangeProvider, onSaveApiKey, onSaveSettings, onToggleAutoNext, onToggleSkipAuthorNote, onCheckLocalServer, onClearAudioCache, onClose,
+  settings, activePreset, presets, settingsReady, localServerOnline, serverError, autoNext, skipAuthorNote,
+  onSelectPreset, onChangeProvider, onSaveApiKey, onSaveSettings, onApplyLanServer, onTestVoice, onToggleAutoNext, onToggleSkipAuthorNote, onCheckLocalServer, onClearAudioCache, onClose,
 }: SettingsModalProps) {
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheClearMsg, setCacheClearMsg] = useState<string | null>(null);
+  const [lanInput, setLanInput] = useState(() => (settings.ttsBaseUrl || settings.baseUrl || '').replace(/\/v1\/?$/iu, ''));
+  const [lanMsg, setLanMsg] = useState<string | null>(null);
+  const [testingVoice, setTestingVoice] = useState(false);
+  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
+
+  const handleApplyLan = async () => {
+    if (!onApplyLanServer) return;
+    const ok = await onApplyLanServer(lanInput);
+    setLanMsg(ok ? 'Đã đồng bộ cho Dịch & Giọng đọc.' : 'Địa chỉ không hợp lệ (VD: 192.168.1.16).');
+    if (ok) setTimeout(onCheckLocalServer, 100);
+  };
+
+  const handleTestVoice = async () => {
+    if (!onTestVoice || testingVoice) return;
+    setTestingVoice(true);
+    setVoiceMsg(null);
+    const err = await onTestVoice();
+    setVoiceMsg(err ?? 'Đã phát thử giọng Ngọc Huyền.');
+    setTestingVoice(false);
+  };
 
   const handleClearCache = async () => {
     if (!onClearAudioCache || clearingCache) return;
@@ -63,13 +84,26 @@ export function SettingsModal({
               </span>
             </div>
             <p className="text-[10px] text-[#65746b] dark:text-[#8E877B] mt-0.5">
-              {localServerOnline ? 'Dịch thuật Hachimi & giọng đọc cục bộ sẵn sàng.' : 'Chạy `./local-translator/start.sh` trong terminal để bật máy chủ.'}
+              {localServerOnline ? 'Dịch thuật Hachimi & giọng đọc cục bộ sẵn sàng.' : (serverError || 'Chạy `./local-translator/start.sh` trên Mac để bật máy chủ.')}
             </p>
           </div>
           <button className="p-1.5 rounded-lg border border-[#dce2da] dark:border-[#2E2B26] bg-white dark:bg-[#1F1D1A] text-[#53645a] dark:text-[#D9D3C7] hover:bg-[#f0f4ee] dark:hover:bg-[#2E2B26] transition-colors shrink-0" onClick={onCheckLocalServer} title="Kiểm tra lại">
             <RefreshIcon className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {onApplyLanServer && (
+          <div className="p-2.5 rounded-xl bg-[#f4f7f2] dark:bg-[#171614] border border-[#dce4db] dark:border-[#2E2B26] space-y-1.5">
+            <label className={labelCls}>Kết nối nhanh Server Mac (LAN cho iPhone)</label>
+            <div className="flex gap-1.5">
+              <input type="text" value={lanInput} onChange={(e) => setLanInput(e.target.value)} placeholder="192.168.1.16 hoặc http://192.168.1.16:8787" className={fieldCls} />
+              <button type="button" onClick={() => void handleApplyLan()} className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#375b4a] dark:bg-[#D49B54] text-white dark:text-[#171614] shrink-0 active:scale-95">
+                Áp dụng
+              </button>
+            </div>
+            {lanMsg && <p className="text-[10px] text-[#375b4a] dark:text-[#D49B54]">{lanMsg}</p>}
+          </div>
+        )}
 
         <div>
           <label className="text-[11px] font-bold uppercase tracking-wider text-[#7a867e] dark:text-[#8E877B] block mb-1.5">Mẫu cấu hình nhanh</label>
@@ -116,8 +150,15 @@ export function SettingsModal({
         <Field label="Giọng đọc (TTS)">
           <div className="w-full text-xs px-2.5 py-2 rounded-lg border border-[#dce2da] dark:border-[#2E2B26] bg-[#f4f7f2] dark:bg-[#171614] text-[#29372f] dark:text-[#D9D3C7] flex items-center justify-between gap-2">
             <span className="font-medium truncate">Piper Ngọc Huyền (Offline mượt — Nữ đọc truyện)</span>
-            <span className="text-[10px] font-semibold text-[#375b4a] dark:text-[#D49B54] bg-[#e7eee6] dark:bg-[#2E2B26] px-1.5 py-0.5 rounded shrink-0">Mặc định</span>
+            {onTestVoice ? (
+              <button type="button" onClick={() => void handleTestVoice()} disabled={testingVoice} className="text-[10px] font-semibold text-[#375b4a] dark:text-[#D49B54] bg-[#e7eee6] dark:bg-[#2E2B26] px-2 py-0.5 rounded shrink-0 hover:opacity-80 disabled:opacity-50">
+                {testingVoice ? 'Đang thử…' : 'Nghe thử'}
+              </button>
+            ) : (
+              <span className="text-[10px] font-semibold text-[#375b4a] dark:text-[#D49B54] bg-[#e7eee6] dark:bg-[#2E2B26] px-1.5 py-0.5 rounded shrink-0">Mặc định</span>
+            )}
           </div>
+          {voiceMsg && <p className="text-[10px] text-[#53645a] dark:text-[#D49B54]">{voiceMsg}</p>}
         </Field>
 
         <Field label="Cloud TTS URL (tùy chọn)">

@@ -1,17 +1,15 @@
-import asyncio, concurrent.futures, hashlib, ipaddress, json, logging, math, os, re, struct, sys, threading, time, uuid
+import asyncio, concurrent.futures, gc, hashlib, ipaddress, json, logging, math, os, re, struct, subprocess, sys, threading, time, uuid
 from collections import OrderedDict
 from collections.abc import Mapping
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
-import torch
 from piper.config import SynthesisConfig
 from piper.voice import PiperVoice
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, GenerationConfig
 
 ROOT = Path(__file__).resolve().parent
 FLAG_STRICT_SECURITY = os.getenv("FLAG_STRICT_SECURITY", "1") == "1"
@@ -30,13 +28,11 @@ MODEL_ID = os.getenv("MODEL_ID", "ngocdang83/HachimiMT-60-QT")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "32"))
 MAX_LINE_LENGTH, MAX_INPUT_TOKENS, MAX_NEW_TOKENS = 400, 512, 512
 TRANS_CACHE_MAX, TRANS_CACHE_LEN = 5000, 150
-RAM_CACHE_BYTES, DISK_CACHE_BYTES = 64 << 20, 256 << 20
-MAX_TTS_SLOTS, MAX_PREFETCH_SLOTS, MAX_PREFETCH_QUEUE = 3, 2, 50  # prefetch never takes the last slot
+RAM_CACHE_BYTES, DISK_CACHE_BYTES = 8 << 20, 256 << 20
+MAX_TTS_SLOTS, MAX_PREFETCH_SLOTS, MAX_PREFETCH_QUEUE = 2, 1, 12  # prefetch never takes the last slot
+IDLE_UNLOAD_TRANS_SEC = int(os.getenv("IDLE_UNLOAD_TRANS_SEC", "300"))
+IDLE_UNLOAD_PIPER_SEC = int(os.getenv("IDLE_UNLOAD_PIPER_SEC", "600"))
 VOICE_ID = "vi-VN-Piper-NgocHuyen"
-
-torch.set_num_threads(max(1, min(4, int(os.getenv("TORCH_NUM_THREADS", "4")))))
-try: torch.set_num_interop_threads(1)
-except RuntimeError: pass
 
 app = FastAPI(title="NovelVoice Local Translator")
 (ROOT / "logs").mkdir(exist_ok=True)
@@ -58,6 +54,28 @@ GUARDED = {"/v1/audio/speech", "/v1/audio/prefetch", "/v1/audio/epoch", "/v1/aud
 SAFE_GET = {"/health", "/models", "/v1/models", "/voices", "/v1/audio/voices"}
 EXT_ORIGIN = f"chrome-extension://{PINNED_EXTENSION_ID}"
 CORS_HEADERS = {"Access-Control-Allow-Headers": "X-NovelVoice-Token, Content-Type, Authorization", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS"}
+
+_lan_ip_cache = {"ts": 0.0, "ip": ""}
+
+def _current_lan_ip() -> str:
+    cfg = os.getenv("NOVELVOICE_LAN_HOST", "").strip().lower()
+    if cfg and cfg != "auto":
+        return cfg
+    if cfg != "auto":
+        return ""
+    now = time.monotonic()
+    if now - _lan_ip_cache["ts"] < 30.0:
+        return _lan_ip_cache["ip"]
+    ip = ""
+    for iface in ("en0", "en1"):
+        try:
+            ip = subprocess.check_output(["/usr/sbin/ipconfig", "getifaddr", iface], text=True, stderr=subprocess.DEVNULL).strip().lower()
+            if ip:
+                break
+        except Exception:
+            pass
+    _lan_ip_cache.update({"ts": now, "ip": ip})
+    return ip
 
 def _trusted_origin(o: Optional[str]) -> bool:
     o = (o or "").strip().rstrip("/")
@@ -99,6 +117,9 @@ async def security_middleware(request: Request, call_next):
     allowed_hosts = {NOVELVOICE_BIND_HOST.lower()}
     if _bind_ip.is_loopback:
         allowed_hosts.update(("127.0.0.1", "localhost"))
+    lan_host = _current_lan_ip()
+    if lan_host:
+        allowed_hosts.add(lan_host)
     if request_host not in allowed_hosts: return deny(403, "Forbidden Host")
     origin = h.get("origin")
     token_ok = (h.get("x-novelvoice-token") or h.get("authorization", "").replace("Bearer ", "")) == AUTH_TOKEN
@@ -119,11 +140,13 @@ async def security_middleware(request: Request, call_next):
 PIPER_MODEL = ROOT / "models" / "piper" / "ngochuyennew.onnx"
 PIPER_CONFIG = ROOT / "models" / "piper" / "ngochuyennew.onnx.json"
 _piper_voice: Optional[PiperVoice] = None
+_piper_last_used = 0.0
 _piper_lock, _piper_synth_lock = threading.Lock(), threading.Lock()
-_piper_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="piper-tts")
+_piper_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="piper-tts")
 
 def _load_piper() -> Optional[PiperVoice]:
-    global _piper_voice
+    global _piper_voice, _piper_last_used
+    _piper_last_used = time.monotonic()
     if _piper_voice is not None: return _piper_voice
     with _piper_lock:
         if _piper_voice is None and PIPER_MODEL.exists() and PIPER_CONFIG.exists():
@@ -165,13 +188,24 @@ def _cache_put(key, data: bytes):
 
 # ---------- Translation ----------
 _tok, _model, _bos = None, None, None
+_trans_last_used = 0.0
 _load_lock, _infer_lock = threading.Lock(), threading.Lock()
 trans_cache: "OrderedDict[str, str]" = OrderedDict()
 
+_torch = None
+
 def _load_model():
-    global _tok, _model, _bos
+    global _tok, _model, _bos, _trans_last_used, _torch
+    _trans_last_used = time.monotonic()
     with _load_lock:
         if _model is not None: return
+        import torch
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, GenerationConfig
+        if _torch is None:
+            torch.set_num_threads(max(1, min(4, int(os.getenv("TORCH_NUM_THREADS", "4")))))
+            try: torch.set_num_interop_threads(1)
+            except RuntimeError: pass
+            _torch = torch
         tok = AutoTokenizer.from_pretrained(MODEL_ID)
         langs = getattr(tok, "lang_code_to_id", {})
         if isinstance(langs, Mapping):
@@ -209,7 +243,7 @@ def _translate_segments(segs: list[str]) -> list[str]:
             else: todo.append(i)
     if todo:
         results: list[str] = []
-        with _infer_lock, torch.inference_mode():
+        with _infer_lock, _torch.inference_mode():
             for o in range(0, len(todo), BATCH_SIZE):
                 enc = _tok([segs[i] for i in todo[o:o + BATCH_SIZE]], return_tensors="pt", padding=True, truncation=True, max_length=MAX_INPUT_TOKENS)
                 opts = {"max_new_tokens": MAX_NEW_TOKENS, "num_beams": 1, "use_cache": True}
@@ -223,13 +257,27 @@ def _translate_segments(segs: list[str]) -> list[str]:
                     while len(trans_cache) > TRANS_CACHE_MAX: trans_cache.popitem(last=False)
     return out
 
+async def _idle_reaper():
+    global _tok, _model, _bos, _piper_voice
+    while True:
+        await asyncio.sleep(60)
+        now = time.monotonic()
+        if _model is not None and IDLE_UNLOAD_TRANS_SEC > 0 and now - _trans_last_used > IDLE_UNLOAD_TRANS_SEC:
+            with _load_lock, _infer_lock:
+                if _model is not None and now - _trans_last_used > IDLE_UNLOAD_TRANS_SEC:
+                    _model = _tok = _bos = None
+                    gc.collect()
+                    print("[IDLE] Unloaded translation model to free RAM", file=sys.stderr, flush=True)
+        if _piper_voice is not None and IDLE_UNLOAD_PIPER_SEC > 0 and now - _piper_last_used > IDLE_UNLOAD_PIPER_SEC:
+            with _piper_lock, _piper_synth_lock:
+                if _piper_voice is not None and now - _piper_last_used > IDLE_UNLOAD_PIPER_SEC:
+                    _piper_voice = None
+                    gc.collect()
+                    print("[IDLE] Unloaded Piper voice to free RAM", file=sys.stderr, flush=True)
+
 @app.on_event("startup")
-def startup_warmup():
-    try:
-        t0 = time.perf_counter(); _translate_segments(["你好"])
-        print(f"[WARMUP] Translator warmed up in {int((time.perf_counter() - t0) * 1000)}ms", file=sys.stderr, flush=True)
-    except Exception as e:
-        print(f"[WARMUP] Warning: {e}", file=sys.stderr, flush=True)
+async def startup_idle_reaper():
+    asyncio.create_task(_idle_reaper())
 
 # ---------- Scheduler: live > prefetch, single-flight, session epochs ----------
 _slots = {"total": 0, "prefetch": 0}
@@ -382,6 +430,10 @@ def clear_audio_cache():
                 except OSError: pass
     return {"status": "ok", "cleared_ram_bytes": ram, "cleared_disk_bytes": disk}
 
+_HAS_CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
+_CJK_RUN = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]+")
+_HAS_VI_DIACRITIC = re.compile(r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]", re.IGNORECASE)
+
 @app.post("/chat/completions")
 @app.post("/v1/chat/completions")
 def chat_completions(payload: dict):
@@ -393,15 +445,21 @@ def chat_completions(payload: dict):
     if isinstance(c, list): c = "\n".join(x["text"] for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
     elif not isinstance(c, str): raise HTTPException(400, "User message content must be text.")
     lines = c.split("\n")
-    groups = [_split_long_line(l) if l.strip() else [] for l in lines]
+    mixed = [bool(l.strip() and _HAS_CJK.search(l) and _HAS_VI_DIACRITIC.search(l)) for l in lines]
+    groups = [_CJK_RUN.findall(l) if is_mix else (_split_long_line(l) if (l.strip() and _HAS_CJK.search(l)) else []) for l, is_mix in zip(lines, mixed)]
     segs = [s for g in groups for s in g]
     t0 = time.perf_counter()
     trans = _translate_segments(segs)
     print(f"[TRANSLATE] {len(segs)} segments in {int((time.perf_counter() - t0) * 1000)}ms", file=sys.stderr, flush=True)
     if len(trans) != len(segs): raise HTTPException(500, "Model returned unexpected number of translations.")
     out, cur = [], 0
-    for line, g in zip(lines, groups):
-        out.append("".join(trans[cur:cur + len(g)]) if g else line); cur += len(g)
+    for line, g, is_mix in zip(lines, groups, mixed):
+        if is_mix:
+            it = iter(trans[cur:cur + len(g)])
+            out.append(_CJK_RUN.sub(lambda _: next(it, ""), line))
+        else:
+            out.append("".join(trans[cur:cur + len(g)]) if g else line)
+        cur += len(g)
     cid, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     base = {"id": cid, "created": created, "model": MODEL_ID}
     if payload.get("stream"):

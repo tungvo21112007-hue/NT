@@ -1,3 +1,13 @@
+node_modules/
 local-translator/.ct2-cache/
 local-translator/logs/
 local-translator/cache/
+local-translator/.venv/
+local-translator/models/
+local-translator/__pycache__/
+dist/
+dist-safari/
+ios/
+*.zip
+.DS_Store
+cloudflare-tts-worker/.wrangler/

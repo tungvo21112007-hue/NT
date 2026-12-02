@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:safari": "vite build --config vite.safari.config.ts && node scripts/build-safari.mjs",
-    "package:safari:ios": "npm run build:safari && bash scripts/package-safari-ios.sh"
+    "package:safari:ios": "npm run build:safari && bash scripts/package-safari-ios.sh",
+    "deploy:ios": "bash scripts/deploy-ios.sh"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

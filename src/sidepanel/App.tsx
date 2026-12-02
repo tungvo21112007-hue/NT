@@ -6,7 +6,7 @@ import {
 import { createBookKey } from '../core/bookKey';
 import { deleteGlossaryEntry, parseGlossaryRules, saveGlossaryEntry } from '../core/glossary';
 import { NEURAL_VOICE_ID } from '../core/tts/neuralTts';
-import { localNovelVoiceServerOrigin } from '../core/localServer';
+import { localNovelVoiceServerOrigin, normalizeLanServerOrigin } from '../core/localServer';
 import type { AppSettings, SavedBook } from '../core/types';
 import { useAudioQueue } from './hooks/useAudioQueue';
 import { useMediaSession } from './hooks/useMediaSession';
@@ -59,6 +59,7 @@ export default function App() {
   const [settingsReady, setSettingsReady] = useState(false);
   const [localServerOnline, setLocalServerOnline] = useState<boolean | null>(null);
   const [serverLatency, setServerLatency] = useState<number | null>(null);
+  const [serverError, setServerError] = useState('');
   const [bookNavigationError, setBookNavigationError] = useState('');
 
   const navigationCancel = useRef<(() => void) | null>(null);
@@ -109,9 +110,21 @@ export default function App() {
     try {
       const res = await fetch(`${serverOrigin}/health`, { signal: controller.signal });
       const latency = Math.round(performance.now() - start);
-      if (healthController.current === controller) { setLocalServerOnline(res.ok); setServerLatency(res.ok ? latency : null); }
-    } catch {
-      if (healthController.current === controller) { setLocalServerOnline(false); setServerLatency(null); }
+      if (healthController.current === controller) {
+        setLocalServerOnline(res.ok);
+        setServerLatency(res.ok ? latency : null);
+        setServerError(res.ok ? '' : `HTTP ${res.status} từ ${serverOrigin}`);
+      }
+    } catch (err) {
+      if (healthController.current === controller) {
+        setLocalServerOnline(false);
+        setServerLatency(null);
+        setServerError(
+          err instanceof DOMException && err.name === 'AbortError'
+            ? `Hết thời gian chờ (2s) tới ${serverOrigin} — kiểm tra IP Mac, Wi-Fi hoặc quyền Local Network.`
+            : `Không kết nối được ${serverOrigin} — kiểm tra server Mac hoặc quyền Local Network.`,
+        );
+      }
     } finally {
       window.clearTimeout(timeout);
     }
@@ -189,6 +202,25 @@ export default function App() {
     }
   };
 
+  const applyLanServer = async (raw: string): Promise<boolean> => {
+    const origin = normalizeLanServerOrigin(raw);
+    if (!origin) return false;
+    const keys = { ...apiKeysByPreset, 'local-qt': 'local' };
+    setApiKeysByPreset(keys);
+    setActivePreset('local-qt');
+    await chrome.storage.local.set({ [API_KEYS_KEY]: keys, [ACTIVE_PRESET_KEY]: 'local-qt' });
+    await saveSettings({
+      ...settings,
+      provider: 'openai',
+      baseUrl: `${origin}/v1`,
+      ttsBaseUrl: origin,
+      model: 'ngocdang83/HachimiMT-60-QT',
+      apiKey: 'local',
+      voiceId: NEURAL_VOICE_ID,
+    });
+    return true;
+  };
+
   const changeProvider = async (provider: AppSettings['provider']) => {
     setActivePreset(null);
     await chrome.storage.local.set({ [ACTIVE_PRESET_KEY]: null });
@@ -215,7 +247,7 @@ export default function App() {
     navigationCancel.current?.();
     try {
       const tab = await getReaderTab();
-      if (tab?.id === undefined) throw new Error('Không tìm thấy tab đang mở.');
+      if (tab?.id === undefined) throw new Error('Không tìm thấy tab truyện đang mở. Hãy mở trang truyện rồi bấm NovelVoice từ menu Extensions.');
       const tabId = tab.id;
       if (tab.url !== book.lastChapterUrl) {
         await new Promise<void>((resolve, reject) => {
@@ -279,8 +311,9 @@ export default function App() {
       {activePanel === 'settings' && (
         <SettingsModal
           settings={settings} activePreset={activePreset} presets={API_PRESETS} settingsReady={settingsReady}
-          localServerOnline={localServerOnline} autoNext={autoNext} skipAuthorNote={skipAuthorNote}
+          localServerOnline={localServerOnline} serverError={serverError} autoNext={autoNext} skipAuthorNote={skipAuthorNote}
           onSelectPreset={selectPreset} onChangeProvider={changeProvider} onSaveApiKey={saveApiKey} onSaveSettings={saveSettings}
+          onApplyLanServer={applyLanServer} onTestVoice={player.testVoice}
           onToggleAutoNext={toggleAutoNext} onToggleSkipAuthorNote={toggleSkipAuthorNote} onCheckLocalServer={checkLocalServer}
           onClearAudioCache={player.clearServerAudioCache} onClose={() => setActivePanel(null)}
         />

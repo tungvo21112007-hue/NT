@@ -37,6 +37,21 @@ export class NeuralTTSPlayer {
   private readonly controllers = new Set<AbortController>();
   private readonly prefetched = new Set<string>();
   private generation = 0;
+  private lastError: string | null = null;
+  private internalPause = false;
+  private onExternalPause: (() => void) | null = null;
+
+  getLastError(): string | null {
+    return this.lastError;
+  }
+
+  setOnExternalPause(cb: (() => void) | null): void {
+    this.onExternalPause = cb;
+  }
+
+  hasActivePlayback(): boolean {
+    return Boolean(this.cancelActive && this.active.src);
+  }
 
   constructor() {
     for (const el of this.slots) {
@@ -262,6 +277,7 @@ export class NeuralTTSPlayer {
           const res = await this.post('/v1/audio/speech', this.payload({ input: text, voice }), controller.signal);
           if (res.status === 204) return null;
           if (!res.ok) {
+            this.lastError = `HTTP ${res.status} (${this.baseUrl})`;
             if (attempt === 0 && !stale()) {
               await sleep(120);
               continue;
@@ -270,6 +286,7 @@ export class NeuralTTSPlayer {
           }
           const buf = await res.arrayBuffer();
           if (!buf.byteLength || stale()) return null;
+          this.lastError = null;
           const type = res.headers.get('content-type') || 'audio/wav';
           const url = URL.createObjectURL(new Blob([buf], { type }));
           if (stale()) {
@@ -278,8 +295,9 @@ export class NeuralTTSPlayer {
           }
           this.putCache(index, url);
           return url;
-        } catch {
+        } catch (err) {
           if (stale()) return null;
+          this.lastError = `${err instanceof Error ? err.message : String(err)} (${this.baseUrl})`;
           if (attempt === 0) {
             await sleep(120);
             continue;
@@ -303,11 +321,16 @@ export class NeuralTTSPlayer {
     if (signal?.aborted) return Promise.resolve(false);
 
     this.cancelActive?.();
-    const prev = this.active;
-    prev.pause();
-    if (prev.hasAttribute('src')) {
-      prev.removeAttribute('src');
-      prev.load();
+    this.internalPause = true;
+    try {
+      for (const el of this.slots) {
+        el.pause();
+        if (el !== this.standby && el.hasAttribute('src')) {
+          el.removeAttribute('src');
+        }
+      }
+    } finally {
+      this.internalPause = false;
     }
     this.activeSlot = this.activeSlot === 0 ? 1 : 0;
     const audio = this.active;
@@ -317,6 +340,7 @@ export class NeuralTTSPlayer {
       const cleanup = () => {
         audio.removeEventListener('ended', onEnded);
         audio.removeEventListener('error', onError);
+        audio.removeEventListener('pause', onPause);
         signal?.removeEventListener('abort', cancel);
         if (this.cancelActive === cancel) this.cancelActive = null;
       };
@@ -330,15 +354,24 @@ export class NeuralTTSPlayer {
       };
       const cancel = () => {
         finish(false);
-        audio.pause();
-        audio.removeAttribute('src');
+        this.internalPause = true;
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+        } finally {
+          this.internalPause = false;
+        }
       };
       const onEnded = () => finish(true);
       const onError = () => finish(false, new Error('Audio playback failed.'));
+      const onPause = () => {
+        if (!this.internalPause && !settled && !audio.ended) this.onExternalPause?.();
+      };
 
       this.cancelActive = cancel;
       audio.addEventListener('ended', onEnded);
       audio.addEventListener('error', onError);
+      audio.addEventListener('pause', onPause);
       signal?.addEventListener('abort', cancel, { once: true });
 
       if (audio.src !== url || audio.error) {
@@ -358,7 +391,12 @@ export class NeuralTTSPlayer {
   }
 
   pause(): void {
-    this.active.pause();
+    this.internalPause = true;
+    try {
+      this.active.pause();
+    } finally {
+      this.internalPause = false;
+    }
   }
 
   resume(): void {
@@ -367,9 +405,14 @@ export class NeuralTTSPlayer {
 
   stop(): void {
     this.cancelActive?.();
-    for (const el of this.slots) {
-      el.pause();
-      el.removeAttribute('src');
+    this.internalPause = true;
+    try {
+      for (const el of this.slots) {
+        el.pause();
+        el.removeAttribute('src');
+      }
+    } finally {
+      this.internalPause = false;
     }
     this.bumpEpoch();
   }

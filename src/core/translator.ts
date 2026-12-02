@@ -78,14 +78,27 @@ function extractText(provider: AppSettings['provider'], data: unknown): string |
   const msg = d.message as { content?: unknown } | undefined;
   return typeof msg?.content === 'string' ? msg.content : undefined;
 }
+export const hasCjk = (text: string) => /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/u.test(text);
+export const hasVietnameseDiacritics = (text: string) =>
+  /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/iu.test(text);
+export const isVietnameseText = (text: string) => !hasCjk(text) && hasVietnameseDiacritics(text);
+
 async function requestTranslation(settings: AppSettings, glossary: GlossaryEntry[], paragraphs: string[], signal?: AbortSignal): Promise<string[]> {
+  const skipTranslation = (p: string) =>
+    isVietnameseText(p) || (isLocalNovelVoiceServerUrl(settings.baseUrl ?? '') && !hasCjk(p));
+  const todoIdx: number[] = [];
+  const todoLines: string[] = [];
+  paragraphs.forEach((p, idx) => {
+    if (!skipTranslation(p)) { todoIdx.push(idx); todoLines.push(p); }
+  });
+  if (!todoLines.length) return paragraphs;
   const model = settings.model.trim();
   if (!model) throw new Error('Chưa cấu hình model dịch.');
   const apiKeys = settings.provider === 'ollama' ? [''] : [...new Set(settings.apiKey.split(/[\n,]/u).map((k) => k.trim()).filter(Boolean))];
   if (!apiKeys.length) throw new Error('Thiếu API key cho provider đã chọn.');
   const terms = glossary.map(({ sourceTerm, targetTerm }) => `${sourceTerm} → ${targetTerm}`).join('\n');
   const system = `Dịch tiểu thuyết Trung Quốc sang tiếng Việt tự nhiên, mượt mà. Giữ đúng ngữ cảnh và xưng hô (hắn/nàng, ta/ngươi); dùng âm Hán-Việt nhất quán cho tên riêng, thuật ngữ. Giữ nguyên số đoạn; chỉ xuất bản dịch, không giải thích.${terms ? `\nThuật ngữ: ${terms}` : ''}`;
-  const user = paragraphs.join('\n'), messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  const user = todoLines.join('\n'), messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   for (let attempt = 0; attempt < apiKeys.length; attempt++) {
     const keyIndex = (currentApiKeyIndex + attempt) % apiKeys.length, apiKey = apiKeys[keyIndex];
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -114,8 +127,10 @@ async function requestTranslation(settings: AppSettings, glossary: GlossaryEntry
     const text = extractText(settings.provider, JSON.parse(res.body));
     if (text === undefined) throw new Error('Phản hồi từ provider không có nội dung bản dịch hợp lệ.');
     const lines = text.split(/\r?\n/u).map((l) => l.replace(/^\s*\d+[.)]\s*/u, '').trim()).filter(Boolean);
-    if (lines.length !== paragraphs.length) console.warn(`Translator: nhận ${lines.length} đoạn dịch cho ${paragraphs.length} đoạn nguồn.`);
-    return lines;
+    if (lines.length !== todoLines.length) console.warn(`Translator: nhận ${lines.length} đoạn dịch cho ${todoLines.length} đoạn nguồn.`);
+    const merged = [...paragraphs];
+    todoIdx.forEach((origIdx, i) => { merged[origIdx] = lines[i] ?? paragraphs[origIdx]; });
+    return merged;
   }
   throw new Error('Không còn API key khả dụng.');
 }
