@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "NovelVoice",
+  "version": "0.1.0",
+  "description": "Đọc truyện và nghe bản dịch tiếng Việt.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp86bpgn2QuzaAteg5U+NZLOVR07jnURrV/meJlIb9SSCJbzxJtu8Aw65cpcCp3cQ+t8QF7OHeqhMhb8ZmYJkLU5iF9S97YmKDvbTeePTAGrb/Ck+7xeCTNSQ5E6R6yfEpmbuxy/BJ7/SC9OGIr8Uz/4HL0vXJwRRGzXqTKvaHB201bMjHFg3CIYP2EyzvE6s2rMmMNhjHU8/rTWH9iQfsz6YlSrteZkQjxzXgqiP2Kd69wAK14R81fQukTTL8xDM6ttONccyg4EDS7PpuhwIHlS1itts+aeOEykT3P92JQGUUOcPG2siV6+C/k98e/AYQ3cfMVShE7qF/Nc3Kif+UwIDAQAB",
+  "permissions": ["sidePanel", "activeTab", "scripting", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*", "https://*.workers.dev/*"],
+  "background": {
+    "service_worker": "src/background/service-worker.ts",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Mở NovelVoice",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
